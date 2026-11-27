@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { restoreImports } from './imported-library';
+import { useEffect, useState } from 'react';
 import { useAppStore } from '../state/store';
 import { Desktop, useHashScreen } from './chrome';
 import { Mix } from './screens/Mix';
@@ -9,6 +10,10 @@ import { Library } from './screens/Library';
    debug UI at /. */
 export default function App() {
   const screen = useHashScreen();
+  const [restoreError, setRestoreError] = useState('');
+  useEffect(() => {
+    void restoreImports().catch(() => setRestoreError('Could not restore imported tracks from browser storage.'));
+  }, []);
 
   // arrow keys scrub the playing deck ±10s (ignored while typing in a field
   // or mid-blend when both decks play — scrubbing one would break the sync)
@@ -29,6 +34,7 @@ export default function App() {
   }, []);
   return (
     <Desktop screen={screen}>
+      {restoreError && <p role="alert" className="mb-3 text-rose-300">{restoreError}</p>}
       {screen === 'mix' && <Mix />}
       {screen === 'library' && <Library />}
     </Desktop>

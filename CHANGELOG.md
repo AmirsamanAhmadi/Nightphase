@@ -1,5 +1,13 @@
 # Changelog
 
+## Nightphase
+
+- Built a two-deck DJ studio with waveforms, cue pads, beat sync, loops, effects, and key matching.
+- Added persistent local and online imports, named playlists, a tabbed workspace, and local Mixer Chat commands.
+- Added live WebM recording, WAV set export, Demucs vocal tools, chord-following instruments, a sampler, and Party mode.
+
+## Upstream AutoMix releases
+
 Notable changes to AutoMix. Version numbers follow [Semantic Versioning](https://semver.org/). While the version starts with 0, a minor version can change behavior.
 
 ## Unreleased

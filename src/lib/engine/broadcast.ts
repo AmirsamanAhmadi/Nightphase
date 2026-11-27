@@ -124,29 +124,30 @@ export class BroadcastController {
   startRecording() {
     if (this.fileRecorder) return;
     this.fileChunks = [];
-    this.fileRecorder = new MediaRecorder(this.msDest.stream, { mimeType: MIME });
-    this.fileRecorder.ondataavailable = (ev) => {
+    const recorder = new MediaRecorder(this.msDest.stream, { mimeType: MIME });
+    recorder.ondataavailable = (ev) => {
       if (ev.data.size) this.fileChunks.push(ev.data);
     };
-    this.fileRecorder.start(1000);
+    recorder.start(1000);
+    this.fileRecorder = recorder;
     this.emit({ recording: true });
   }
 
   stopRecording() {
     const rec = this.fileRecorder;
-    if (!rec) return;
-    this.fileRecorder = null;
+    if (!rec || rec.state === 'inactive') return;
     rec.onstop = () => {
       const blob = new Blob(this.fileChunks, { type: 'audio/webm' });
       this.fileChunks = [];
+      this.fileRecorder = null;
+      this.emit({ recording: false });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `automix-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.webm`;
+      a.download = `Nightphase-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.webm`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
     };
     rec.stop();
-    this.emit({ recording: false });
   }
 
   // ---- internals ----

@@ -1,8 +1,9 @@
-# AutoMix
+# Nightphase
 
 Browser auto-DJ. Two UIs share one engine. Keep them separate.
 
-- **Sunset player** at `src/sunset/` + `sunset.html`: the product UI. `npm run dev`, open `/sunset.html`. It imports `src/lib` and `src/state` read-only.
+- **Nightphase studio** at `src/sunset/` + `sunset.html`: the product UI. `npm run dev`, open `/sunset.html`. It imports `src/lib` and `src/state` read-only.
+- **Local audio services** in `server/`: Vite middleware for online track import and Demucs separation.
 - **Debug / lab UI** at `src/` + `index.html`: extra controls for proving audio behavior. Same server, open `/`.
 - **Broadcast bot** at `bot/` (own `package.json`, Node only): localhost WebSocket from `src/lib/engine/broadcast.ts`. `npm run bot` needs `bot/.env`; `npm run bot:dry` does not. Never import `bot/` from `src/`.
 - The bot accepts only the player's own addresses (`PLAYER_ORIGINS` in `bot/src/index.ts`). They must match the fixed ports in `vite.config.ts`: 5173 for `npm run dev`, 4173 for `npm run preview`. Change both together.

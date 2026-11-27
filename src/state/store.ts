@@ -29,6 +29,8 @@ interface AppState {
   engine: Engine | null;
   libraryStatus: LibraryStatus;
   files: LibraryFile[];
+  mixQueue: string[] | null;
+  updateSetQueue: (queue: string[]) => void;
   tags: Record<string, TrackTags>;
   decks: Record<'A' | 'B', DeckDisplay | null>;
   analyses: Record<string, TrackAnalysis>;
@@ -100,6 +102,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   engine: null,
   libraryStatus: 'empty',
   files: [],
+  mixQueue: null,
+  updateSetQueue: (mixQueue) => set({ mixQueue }),
   tags: {},
   decks: { A: null, B: null },
   analyses: {},

@@ -1,3 +1,6 @@
+import { importKey, persistImport } from '../imported-library';
+import { ImportTrack } from '../../components/ImportTrack';
+import { YouTubeSearch } from '../../components/YouTubeSearch';
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../../state/store';
 import { pickLibraryFolder, restoreLibraryFolder, hasSavedLibrary, isFsAccessSupported } from '../../lib/library/fs-access';
@@ -13,6 +16,11 @@ export function Library() {
     setLibraryStatus, setFiles, mergeTags, setAnalysisStatus,
     ensureEngine, setDeckDisplay,
   } = useAppStore();
+  const [source, setSource] = useState('');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState('title');
+  const [fileImport, setFileImport] = useState('');
+  const [savingFiles, setSavingFiles] = useState(false);
   const [canResume, setCanResume] = useState(false);
   const [scanCount, setScanCount] = useState(0);
   const [dirName, setDirName] = useState<string | null>(null);
@@ -33,7 +41,7 @@ export function Library() {
       setDirName(dir.name);
       setLibraryStatus('scanning');
       const found = await scanFolder(dir, setScanCount);
-      setFiles(found);
+      setFiles([...found, ...useAppStore.getState().files.filter((file) => file.imported)]);
       setLibraryStatus('ready');
       const allTags = await readAllTags(found, mergeTags);
       const analyzer = getAnalyzer({
@@ -44,6 +52,24 @@ export function Library() {
       if ((e as DOMException).name !== 'AbortError') setError(String(e).toUpperCase().slice(0, 80));
       setLibraryStatus(files.length ? 'ready' : 'empty');
     }
+  }
+
+  async function addFiles(selected: File[]) {
+    setSavingFiles(true);
+    let added = 0;
+    let alreadySaved = 0;
+    const failures: string[] = [];
+    for (const file of selected) {
+      try {
+        if (await persistImport(file)) added++;
+        else alreadySaved++;
+      } catch (error) {
+        failures.push(file.name + ' — ' + (error instanceof Error ? error.message : 'Could not save.'));
+      }
+    }
+    setFileImport([added ? added + ' saved to the library.' : '', alreadySaved ? alreadySaved + ' already saved.' : '',
+      ...failures].filter(Boolean).join(' '));
+    setSavingFiles(false);
   }
 
   async function loadToDeck(file: LibraryFile, deckId: 'A' | 'B') {
@@ -59,22 +85,47 @@ export function Library() {
   if (!isFsAccessSupported()) {
     return (
       <div className="flex min-h-[calc(100vh-2rem)] items-start justify-center p-8">
-        <Window title="LIBRARY.EXE // ERROR" variant="inactive" className="w-[480px]">
+        <Window title="Library access" variant="inactive" className="w-[480px]">
           <p className="p-4 font-label text-[11px] uppercase">FILE SYSTEM ACCESS API MISSING — USE CHROME</p>
         </Window>
       </div>
     );
   }
 
+  const tokens = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+  const visible = files.filter(({ fileKey, name }) => {
+    const track = analyses[fileKey];
+    const text = [name, tags[fileKey]?.title, tags[fileKey]?.artist, track?.keyName, track?.bpm?.toFixed(0)].join(' ').toLocaleLowerCase();
+    return tokens.every((token) => text.includes(token));
+  }).sort((a, b) => {
+    if (sort === 'tempo') return (analyses[a.fileKey]?.bpm ?? Infinity) - (analyses[b.fileKey]?.bpm ?? Infinity);
+    if (sort === 'key') return (analyses[a.fileKey]?.keyName ?? '—').localeCompare(analyses[b.fileKey]?.keyName ?? '—');
+    return (tags[a.fileKey]?.title ?? a.name).localeCompare(tags[b.fileKey]?.title ?? b.name);
+  });
   const doneCount = files.filter((f) => analysisStatus[f.fileKey] === 'done').length;
   const analyzing = files.some((f) => analysisStatus[f.fileKey] === 'analyzing' || analysisStatus[f.fileKey] === 'pending');
   const pct = files.length ? Math.round((doneCount / files.length) * 100) : 0;
 
   return (
-    <div className="relative min-h-[calc(100vh-2rem)] p-8">
-      <div className="mx-auto max-w-4xl shadow-2xl">
+    <div className="relative">
+      <ImportTrack source={source} onSource={setSource} add={persistImport}
+        hasTrack={(url) => useAppStore.getState().files.some(({ fileKey }) => fileKey === importKey(url))} />
+      <YouTubeSearch onImport={setSource} />
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <label className="studio-control cursor-pointer focus-within:outline focus-within:outline-cyan-300">
+          {savingFiles ? 'Saving audio files…' : 'Add audio files'}
+          <input type="file" aria-label="Add audio files" multiple accept="audio/*,.flac,.m4a,.aiff,.opus,.webm"
+            className="sr-only" disabled={savingFiles} onChange={(event) => {
+              const selected = Array.from(event.target.files ?? []);
+              event.target.value = '';
+              if (selected.length) void addFiles(selected);
+            }} />
+        </label>
+        {fileImport && <p role="status" className="text-sm">{fileImport}</p>}
+      </div>
+      <div className="min-w-0">
         <Window
-          title="LIBRARY.EXE"
+          title="Library tracks"
           variant="active"
           statusLeft={`${files.length} TRACKS / ${doneCount} ANALYZED / ${doneCount > 0 ? 'CACHE WARM' : 'CACHE COLD'}`}
           statusRight={
@@ -87,6 +138,14 @@ export function Library() {
             </a>
           }
         >
+          <div className="flex flex-wrap gap-2 p-3">
+            <input aria-label="Search library tracks" placeholder="Search title, artist, key, or BPM"
+              type="search" value={query} onChange={(event) => setQuery(event.target.value)} className="studio-control min-w-48 flex-1" />
+            <select aria-label="Sort library tracks" className="studio-control" value={sort} onChange={(event) => setSort(event.target.value)}>
+              <option value="title">Title</option><option value="tempo">BPM</option><option value="key">Key</option>
+            </select>
+          </div>
+          {files.length > 0 && !visible.length && <p className="px-3 pb-3 text-sm">No matching tracks.</p>}
           {/* Toolbar */}
           <div className="flex flex-wrap items-center gap-3 border-b border-bevel-shadow p-2">
             <div className="lcd-display flex items-center gap-2 px-2 py-1">
@@ -145,7 +204,7 @@ export function Library() {
                 <div className="col-span-2 text-center font-label text-[10px] tracking-widest uppercase">Energy</div>
                 <div className="col-span-2 text-right font-label text-[10px] tracking-widest uppercase">Load</div>
               </div>
-              {files.map((f, i) => {
+              {visible.map((f, i) => {
                 const t = tags[f.fileKey];
                 const a = analyses[f.fileKey];
                 const status = analysisStatus[f.fileKey];

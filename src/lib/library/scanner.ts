@@ -6,7 +6,8 @@ export interface LibraryFile {
   path: string;
   name: string;
   sizeBytes: number;
-  handle: FileSystemFileHandle;
+  handle: Pick<FileSystemFileHandle, 'getFile'>;
+  imported?: boolean;
 }
 
 export async function scanFolder(

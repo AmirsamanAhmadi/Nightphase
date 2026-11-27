@@ -90,7 +90,7 @@ export function scheduleTransition(req: TransitionRequest): TransitionPlan {
   // tempo gap too wide to beatmatch musically — cross-fade instead of chipmunking
   if (Math.abs(rate - 1) > 0.08) return scheduleFallback(req, earliest);
   // blend length measured in output seconds at the outgoing tempo
-  const effBars = effectiveBlendBars(bars, fromAnalysis.gridConfidence, toAnalysis.gridConfidence);
+  const effBars = effectiveBlendBars(forceNow ? Math.min(2, bars) : bars, fromAnalysis.gridConfidence, toAnalysis.gridConfidence);
   const durationSec = effBars * BEATS_PER_BAR * (60 / effectiveFromBpm);
 
   // --- outgoing mix-out point (track time) ---
@@ -145,6 +145,7 @@ export function scheduleTransition(req: TransitionRequest): TransitionPlan {
   // --- after the blend: outgoing cleanup + incoming rate glide to 1 ---
   const tEnd = t0 + durationSec;
   scheduleAfter(ctx, tEnd + 0.2, () => {
+    if (from.isPlaying) return;
     from.eq.reset();
     from.setVolume(1);
   });
@@ -155,15 +156,16 @@ export function scheduleTransition(req: TransitionRequest): TransitionPlan {
 
 /** No usable grid: plain equal-power volume fade, no beatmatch, no EQ moves. */
 function scheduleFallback(req: TransitionRequest, earliest: number): TransitionPlan {
-  const { from, to, toAnalysis } = req;
+  const { from, to, toAnalysis, forceNow } = req;
   const ctx = from.stretch.context as AudioContext;
-  const durationSec = 12;
+  const durationSec = forceNow ? 3 : 12;
   const t0 = earliest;
   const mixInTrackTime = toAnalysis.introEndSec ?? 0;
   to.playAt({ ctxTime: t0, trackTime: mixInTrackTime, rate: 1 });
   from.pauseAt(t0 + durationSec + 0.05);
   applyEqualPowerCross(from.gain.gain, to.gain.gain, t0, durationSec);
   scheduleAfter(ctx, t0 + durationSec + 0.2, () => {
+    if (from.isPlaying) return;
     from.eq.reset();
     from.setVolume(1);
   });

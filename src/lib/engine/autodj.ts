@@ -43,6 +43,7 @@ const EMERGENCY_REMAINING_SEC = 10;
 export class AutoDJ {
   transitionBars = 16;
   energyDirection: EnergyDirection = 0;
+  private sequence: string[] | null = null;
 
   private state: AutoDJState = 'idle';
   private active: 'A' | 'B' = 'A';
@@ -94,16 +95,19 @@ export class AutoDJ {
 
   async start(fileKey?: string): Promise<void> {
     const { files, analyses } = this.getLibrary();
-    const playable = Object.values(analyses).filter((a) => a.bpm && a.camelot);
+    const available = files.flatMap(({ fileKey }) => analyses[fileKey] ? [analyses[fileKey]] : []);
+    const playable = available.filter((a) => a.bpm && a.camelot);
     const first =
       (fileKey && analyses[fileKey]) ||
       playable[Math.floor(Math.random() * Math.max(1, playable.length))] ||
-      Object.values(analyses)[0];
+      available[0];
     if (!first) throw new Error('No analyzed tracks in the library yet.');
     const file = files.find((f) => f.fileKey === first.fileKey);
     if (!file) throw new Error('Track file not found in the current library.');
 
     const buffer = await this.engine.decode(await file.handle.getFile());
+    this.engine.deckA.pause();
+    this.engine.deckB.pause();
     await this.activeDeck.load(buffer, {
       fileKey: first.fileKey,
       title: first.tags.title,
@@ -124,8 +128,12 @@ export class AutoDJ {
       this.timer = null;
     }
     this.loadToken++;
-    this.engine.deckA.pause();
-    this.engine.deckB.pause();
+    for (const deck of this.engine.decks) {
+      deck.pause();
+      deck.gain.gain.cancelScheduledValues(0);
+      deck.setVolume(1);
+      deck.eq.reset();
+    }
     this.state = 'idle';
     this.plan = null;
     this.nextKey = null;
@@ -133,9 +141,26 @@ export class AutoDJ {
     this.push();
   }
 
+  setSequence(keys: string[]): void {
+    this.sequence = [...keys];
+    if (this.state === 'playing') {
+      this.nextKey = null;
+      this.candidates = [];
+      this.loadToken++;
+      this.nextLoadedKey = null;
+      this.push();
+    }
+  }
+
+  setTempo(rate: number): void {
+    if (this.state === 'playing') this.activeDeck.setRate(Math.min(1.16, Math.max(0.84, rate)));
+  }
+
   /** User picks a different next track (only before a blend is scheduled). */
   overrideNext(fileKey: string): void {
-    if (this.state !== 'playing') return;
+    if (this.state !== 'playing' || fileKey === this.activeDeck.loaded?.fileKey) return;
+    const { files, analyses } = this.getLibrary();
+    if (!analyses[fileKey] || !files.some((file) => file.fileKey === fileKey)) return;
     this.nextKey = fileKey;
     this.push();
   }
@@ -153,7 +178,7 @@ export class AutoDJ {
   async forceTransition(): Promise<void> {
     if (this.state !== 'playing' || !this.nextKey) return;
     if (this.nextLoadedKey !== this.nextKey) await this.loadNext(this.nextKey);
-    if (this.nextLoadedKey === this.nextKey) this.scheduleBlend(true);
+    if (this.state === 'playing' && this.nextKey && this.nextLoadedKey === this.nextKey) this.scheduleBlend(true);
     this.push();
   }
 
@@ -167,7 +192,6 @@ export class AutoDJ {
     this.ticking = true;
     try {
       const now = this.engine.ctx.currentTime;
-      void this.activeDeck.trimBehind(45);
 
       if (this.state === 'scheduled') {
         if (this.plan && now > this.plan.t0 + this.plan.durationSec + 0.3) this.completeTransition();
@@ -179,11 +203,21 @@ export class AutoDJ {
       if (!cur) return;
 
       if (!this.nextKey) {
-        this.candidates = rankCandidates(cur, Object.values(this.getLibrary().analyses), {
+        const { files, analyses } = this.getLibrary();
+        const available = files.flatMap(({ fileKey }) => analyses[fileKey] ? [analyses[fileKey]] : []);
+        this.candidates = rankCandidates(cur, available, {
           energyDirection: this.energyDirection,
           recentFileKeys: this.history,
         });
-        this.nextKey = this.candidates[0]?.analysis.fileKey ?? null;
+        if (this.sequence) {
+          const ordered = this.sequence.filter((key) => available.some((track) => track.fileKey === key));
+          const index = ordered.indexOf(cur.fileKey);
+          this.nextKey = [...ordered.slice(index + 1), ...ordered.slice(0, index + 1)]
+            .find((key) => key !== cur.fileKey) ?? null;
+          this.candidates = this.candidates.filter((candidate) => ordered.includes(candidate.analysis.fileKey));
+        } else {
+          this.nextKey = this.candidates[0]?.analysis.fileKey ?? null;
+        }
       }
 
       const remaining = this.timeToMixOut(cur);

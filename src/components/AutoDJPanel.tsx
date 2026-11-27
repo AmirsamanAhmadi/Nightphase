@@ -1,3 +1,4 @@
+import { SetExport } from './SetExport';
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../state/store';
 import { formatCamelot } from '../lib/analysis/camelot';
@@ -90,6 +91,7 @@ export function AutoDJPanel() {
         )}
       </div>
 
+      <SetExport bars={bars} energy={energy} />
       {error && <p className="text-sm text-red-400">{error}</p>}
       {!running && analyzedCount < 2 && (
         <p className="text-xs text-zinc-500">Needs at least 2 analyzed tracks.</p>

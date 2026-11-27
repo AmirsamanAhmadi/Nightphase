@@ -48,7 +48,7 @@ export default function App() {
   return (
     <div className="mx-auto flex h-dvh max-w-6xl flex-col gap-4 p-4">
       <header className="flex items-baseline gap-3">
-        <h1 className="text-xl font-black tracking-tight">AutoMix</h1>
+        <h1 className="text-xl font-black tracking-tight">Nightphase</h1>
         <span className="text-xs text-zinc-500">harmonic auto-mixing player — engine prototype</span>
       </header>
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-2">

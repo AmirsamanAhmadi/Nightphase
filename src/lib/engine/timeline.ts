@@ -5,6 +5,8 @@ export interface TimelinePoint {
   input: number;
   rate: number;
   active: boolean;
+  loopStart?: number;
+  loopEnd?: number;
 }
 
 /**
@@ -14,14 +16,19 @@ export interface TimelinePoint {
  */
 export class Timeline {
   private points: TimelinePoint[] = [];
+  private version = 0;
+
+  get revision(): number { return this.version; }
 
   add(p: TimelinePoint): void {
     this.points = this.points.filter((q) => q.output < p.output);
     this.points.push(p);
+    this.version++;
   }
 
   clear(): void {
     this.points = [];
+    this.version++;
   }
 
   get isEmpty(): boolean {
@@ -41,7 +48,11 @@ export class Timeline {
     const seg = this.segmentAt(ctxTime);
     if (!seg) return null;
     if (!seg.active) return seg.input;
-    return seg.input + (ctxTime - seg.output) * seg.rate;
+    const input = seg.input + (ctxTime - seg.output) * seg.rate;
+    if (seg.loopStart !== undefined && seg.loopEnd !== undefined && input >= seg.loopEnd) {
+      return seg.loopStart + (input - seg.loopStart) % (seg.loopEnd - seg.loopStart);
+    }
+    return input;
   }
 
   rateAt(ctxTime: number): number {

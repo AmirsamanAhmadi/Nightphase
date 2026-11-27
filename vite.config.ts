@@ -1,9 +1,11 @@
+import { stemSeparation } from './server/stem-separation.ts';
+import { trackImport } from './server/track-import.ts';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), trackImport(), stemSeparation()],
   // essentia.js's 2021-era Emscripten glue breaks under dep pre-bundling
   optimizeDeps: { exclude: ['essentia.js'] },
   worker: { format: 'es' },

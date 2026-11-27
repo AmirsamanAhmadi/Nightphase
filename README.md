@@ -1,107 +1,66 @@
-# AutoMix
+# Nightphase
 
-AutoMix is a browser music player that DJs your own files. It picks the next track by key, beat-matches without changing pitch, and blends on phrase boundaries. Everything runs on your computer. There is no cloud library and no account.
+Nightphase is a local browser DJ studio. Mix on two decks, build an automatic set, separate vocals, and play instruments that follow a track's chords and tempo.
 
-It is built for Chrome on a desktop. Point it at a folder of MP3, FLAC, WAV, or M4A files.
+![Nightphase Mix Studio with two loaded decks, waveforms, jog wheels, and the central mixer](docs/screenshots/mixer.webp)
 
-## Example
+## Get started
 
-After the app is running, open either UI and run the built-in self-test in the Chrome console. It analyzes a synthetic 124 BPM loop, so you do not need a music folder:
-
-```js
-await window.__automixSelfTest()
-```
-
-A passing result looks like:
-
-- `type`: `result`
-- `bpm` near `123.93`
-- `keyName`: `A minor`
-- Camelot key `8A`
-
-That check proves analysis is working. It does not prove mix quality on real music.
-
-## Start here
-
-You run AutoMix on your own computer. It is not a public website.
-
-You need [Node.js](https://nodejs.org/) (20 or newer; 25 is what this was tested with), npm, Git, and **Chrome** on a desktop.
+Use desktop Chrome and Node.js 20.19+ or 22.12+. CI uses Node.js 24.
 
 ```sh
-git clone https://github.com/heydavidf/automix.git
-cd automix
-npm install
+git clone https://github.com/AmirsamanAhmadi/Nightphase.git
+cd Nightphase
+npm ci --ignore-scripts
 npm run dev
 ```
 
-Vite prints a **Local** address in the terminal: `http://localhost:5173/`. Use that address in Chrome. The port is fixed. If another program is already using port 5173, `npm run dev` stops with "Port 5173 is already in use". Close the other program (often another `npm run dev`) and run it again.
+Open [Nightphase on localhost](http://localhost:5173/sunset.html). Click **Start demo mix** in the center mixer to try the built-in tracks, or open **Library** to add your own audio.
 
-- Main player: add `sunset.html` to it. It opens on Mix.
-- Lab / extra controls: the same address with nothing extra.
+## Library and imports
 
-Then:
+![Nightphase Library showing online imports, YouTube search, and searchable tracks](docs/screenshots/library.webp)
 
-1. Click **LIBRARY**, then **Choose folder**, and pick a local music folder (MP3, FLAC, WAV, or M4A). Analysis fills in BPM, key, and energy (cached in IndexedDB, so each file is only analyzed once).
-2. When at least two tracks are analyzed, go back to Mix and press **Start Auto-Mix**. Blend length and energy direction are in Mix / machine-params.
-3. The lab UI has **Choose folder** on its first screen, plus extra tools (beatmatch lab, jam synth, broadcast panel).
-
-Chrome is required because AutoMix uses the File System Access API to read a folder you choose. Other browsers show an explicit message and stop.
-
-For an agent-assisted setup:
-
-> Inspect this repository and its setup instructions. Explain its requirements and proposed local changes, help me configure my own private inputs, then run the documented example. Keep credentials out of chat and committed files.
-
-## How it works
-
-1. You grant Chrome read access to a music folder.
-2. AutoMix reads tags, then analyzes each track in a worker (BPM, beat grid, musical key, energy).
-3. Auto-DJ picks a harmonically compatible next track, time-stretches to match tempo, and crossfades on a phrase boundary. Weak beat grids fall back to a plain 12-second crossfade.
-4. Play history (including optional stars and notes) stays in IndexedDB in that browser.
-
-No music files are uploaded. Optional Discord broadcast is a **local** bot on this computer only (debug UI **Go live**, not the Sunset player). The bot accepts only pages from the player's own addresses (`localhost` or `127.0.0.1` on ports 5173 and 4173); other websites open in your browser are refused. See [bot/README.md](bot/README.md). That path is coded but has not been verified with a real Discord bot token.
-
-Possible costs: none for local playback. Discord is free for a small bot. Google Fonts load for the Sunset UI when you are online.
-
-## Two UIs, one engine
-
-| Path on the printed Local address | What it is |
+| Source | How to use it |
 | --- | --- |
-| `sunset.html` | Skinned player (Mix + Library). This is the product UI. |
-| *(nothing extra)* | Debug / lab UI with extra tools: beatmatch lab, jam synth, broadcast panel. |
+| Local audio files | **Add audio files** saves copies to this browser. **Choose Folder** indexes a folder in place. Use **Resume Library** to reopen a folder when Chrome needs permission. |
+| YouTube and SoundCloud | Paste individual track links into **Import to mixer**, one per line. Install [yt-dlp](https://github.com/yt-dlp/yt-dlp) first. On Windows, use `winget install --id yt-dlp.yt-dlp -e`. |
+| Spotify | Paste a Spotify track link to look up its title and find a separate audio source. |
+| YouTube search and preview | Search on YouTube or paste a video link to preview it in the app. In-app search results use an optional YouTube Data API v3 key stored in the current tab session. |
 
-Audio logic lives in `src/lib`. Do not copy engine code into `src/sunset/`. Visual identity notes are in [design/DESIGN.md](design/DESIGN.md). The shipped Mix layout is Mix + Library, not the older Tidy Rack mock.
+Imports and completed analysis restore automatically in the same Chrome profile and at the same app address. Successful batch imports are kept even if a link fails. Search the library by title, artist, key, or BPM.
 
-```sh
-npm run build         # typecheck + production build
-npm run preview       # serve the production build at http://localhost:4173/ (fixed port)
-npm run bot:install   # once; the bot has its own packages
-npm run bot:dry       # local broadcast bot without Discord (needs bot:install)
-npm test              # automated bot tests, no Discord (needs bot:install and the bot's Node version)
-```
+## Mix and perform
 
-Root `npm install` does not install the bot. `npm run bot:dry` or `npm run bot` without `bot:install` fails looking for `ws`. See [bot/README.md](bot/README.md).
+- **Manual decks** — Load a track on each deck, click its waveform to seek, or drag the jog wheel to scrub. Set in and out points, use eight hot-cue pads per deck, and loop 1–16 beats. **Sync tempo** matches speed. **Sync beats** also aligns the beat phase.
+- **Live controls** — The center mixer holds crossfader shortcuts, master volume, speaker mute, Auto-Mix, Smooth Skip, recording, and Party mode. Its sampler has six drum sounds and supports up to eight local sample clips for the current mixer session. Enable **Next beat** to sync sample starts.
+- **Deck FX & key** — Use filters, beat-timed echo, reverb, pitch shift, and key matching for tracks in the same major or minor mode.
+- **Play the chord** — See estimated chord regions and play their notes with piano, guitar, electric piano, organ, bells, synth pad, or sub bass. **Follow track** plays the estimated chord on each beat, including through tempo changes and loops. Manual chord selection is available on each deck.
+- **Vocals** — Remove or isolate vocals, download a vocal stem as WAV, or use vocals from a compatible track on the other deck. Run the local server with [uv](https://docs.astral.sh/uv/getting-started/installation/) on your PATH. The first separation downloads Demucs and its model.
 
-`npm run preview` uses a different address from `npm run dev`, and Chrome keeps the library separately for each address, so the preview starts with an empty library.
+## Build, save, and export a set
 
-Contributing (people and coding agents): [AGENTS.md](AGENTS.md) lists the project map and every check, and [CONTRIBUTING.md](CONTRIBUTING.md) explains pull requests. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+![Mix Workspace with Set Builder, Mix Settings, Live Queue, and Transition History tabs](docs/screenshots/mix-workspace.webp)
 
-## Compatibility and limitations
+| Workspace tab | What it controls |
+| --- | --- |
+| Set Builder | Choose, reorder, or shuffle tracks. Save named playlists, reload the last playlist, or use Mixer Chat for local commands such as `speed up 5%` and `smooth skip`. |
+| Mix Settings | Set blend length and export the ordered set as a stereo WAV, up to 30 minutes. |
+| Live Queue | See the current and upcoming tracks, transition timing, and select what plays next. |
+| Transition History | Review scheduled blends and add stars or notes. |
 
-- **Tested here:** install and production build on macOS arm64, Node 25.6.0, npm 11.8.0. Debug UI self-test in Chrome. Bot dry-run (no Discord) and the automated bot tests (`npm test`).
-- **Checked automatically:** CI (`.github/workflows/ci.yml`) runs the build, type-checks, bot tests and dependency audits on Ubuntu with Node 24 for every push to `main`, every pull request and once a week.
-- **Not tested in this package:** live Discord, Safari/Firefox, Windows/Linux, long real-music listening sessions, Mixxx key/BPM agreement.
-- Beat/key analysis uses [essentia.js](https://github.com/MTG/essentia.js) (AGPL-3.0). Time-stretch uses [signalsmith-stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT).
-- Downbeat placement on real music is the main open quality risk. Synthetic loops cannot prove it.
-- `web-audio-beat-detector` is listed in `package.json` but is not imported by the app.
-- Sunset UI loads fonts from Google Fonts. The debug UI does not.
-- The optional Discord bot uses `discord.js` 14.27.0, updated on 2026-10-19 to pick up an `undici` security fix. Live Discord has not been re-tested since.
+**Record mix** captures the live master output, including deck effects, vocal edits, sampler hits, and chord playing. **Save recording** downloads a WebM audio file. Use **Export DJ set** for an offline render of the tracks in Set Builder order.
 
-## Update, remove, and get help
+## Development and storage
 
-Update by pulling a newer version and running `npm install` again. IndexedDB data (`automix`) and any `bot/.env` you created stay on your machine; they are not in git.
+- [Main studio](http://localhost:5173/sunset.html) is the Nightphase UI. The [debug lab](http://localhost:5173/) includes audio diagnostics and the optional [Discord broadcast bot](bot/README.md).
+- Run `npm run build` to type-check and bundle the app, then `npm run preview` to serve it on port 4173. The dev and preview addresses have separate browser libraries.
+- Online import and vocal separation use the local Vite server. The track library and saved playlists use IndexedDB. Clearing site data removes the browser's saved copies.
+- In Chrome's console, run `await window.__automixSelfTest()` to check analysis. Expect roughly 123.93 BPM and A minor (Camelot 8A).
+- See [AGENTS.md](AGENTS.md#checks) for the full checks and [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidance.
 
-To remove the app, delete the clone. That does not delete Chrome's IndexedDB for the origin you used, or a Discord bot you created in the developer portal.
+## Credits and license
 
-This is a personal project. Use [GitHub issues](https://github.com/heydavidf/automix/issues) for ordinary bugs. Do not paste bot tokens, `.env` files, or other secrets into issues. For a suspected security problem, use GitHub's private vulnerability reporting on this repository, as described in [SECURITY.md](SECURITY.md).
+Nightphase builds on [AutoMix by David Finnegan](https://github.com/heydavidf/automix). Its offline set renderer draws inspiration from the continuous-set workflow in [saksham-45/automix](https://github.com/saksham-45/automix). Beat/key analysis uses [Essentia.js](https://github.com/MTG/essentia.js), deck time-stretch uses [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch), and stem separation uses [Demucs](https://github.com/facebookresearch/demucs).
 
-Copyright (C) 2026 David Finnegan. Licensed under the GNU Affero General Public License v3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Licensed under AGPL-3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for license and attribution details.

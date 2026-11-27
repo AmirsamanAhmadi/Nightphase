@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest. AutoMix is a small project maintained by one person, so issues and small pull requests are the most helpful.
+Nightphase uses the Mix Studio at `/sunset.html` and a shared audio engine with a separate debug lab at `/`. Use the current [interface guide](design/DESIGN.md) when changing the studio.
 
 ## Before you open a pull request
 

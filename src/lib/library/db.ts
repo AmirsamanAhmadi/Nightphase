@@ -1,5 +1,18 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { CamelotKey, TrackAnalysis } from '../analysis/types';
+import type { CamelotKey, TrackAnalysis, TrackTags } from '../analysis/types';
+
+export interface ImportedTrack {
+  key: string;
+  file: File;
+  tags: TrackTags;
+}
+
+export interface SavedPlaylist {
+  id: string;
+  name: string;
+  updatedAt: number;
+  tracks: { file: File; analysis: TrackAnalysis }[];
+}
 
 interface HistoryTrackRef {
   fileKey: string;
@@ -29,6 +42,8 @@ export interface PlayHistoryEntry {
 }
 
 interface AutomixDB extends DBSchema {
+  imports: { key: string; value: ImportedTrack };
+  playlists: { key: string; value: SavedPlaylist };
   tracks: { key: string; value: TrackAnalysis };
   settings: { key: string; value: unknown };
   transitions: { key: number; value: PlayHistoryEntry };
@@ -37,12 +52,14 @@ interface AutomixDB extends DBSchema {
 let dbPromise: Promise<IDBPDatabase<AutomixDB>> | null = null;
 
 export function getDb(): Promise<IDBPDatabase<AutomixDB>> {
-  dbPromise ??= openDB<AutomixDB>('automix', 2, {
+  dbPromise ??= openDB<AutomixDB>('automix', 4, {
     upgrade(db, oldVersion) {
       if (oldVersion < 1) {
         db.createObjectStore('tracks');
         db.createObjectStore('settings');
       }
+      if (oldVersion < 4) db.createObjectStore('imports');
+      if (oldVersion < 3) db.createObjectStore('playlists');
       if (oldVersion < 2) {
         db.createObjectStore('transitions', { keyPath: 'id', autoIncrement: true });
       }
@@ -92,4 +109,21 @@ export async function getRecentHistory(limit = 100): Promise<PlayHistoryEntry[]>
   const db = await getDb();
   const all = await db.getAll('transitions');
   return all.slice(-limit).reverse();
+}
+
+export async function savePlaylist(playlist: SavedPlaylist): Promise<void> {
+  const db = await getDb();
+  await db.put('playlists', playlist, playlist.id);
+}
+
+export async function listPlaylists(): Promise<SavedPlaylist[]> {
+  const db = await getDb();
+  return (await db.getAll('playlists')).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+export async function listImportedTracks(): Promise<ImportedTrack[]> {
+  return (await getDb()).getAll('imports');
+}
+
+export async function saveImportedTrack(track: ImportedTrack): Promise<void> {
+  await (await getDb()).add('imports', track, track.key);
 }

@@ -1,38 +1,100 @@
-import { useEffect, useRef, useState } from 'react';
+import { SamplePads } from './SamplePads';
+import { DeckWorkspace } from './DeckWorkspace';
+import { StudioTransport } from './StudioTransport';
+import { SetExport } from '../../components/SetExport';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppStore } from '../../state/store';
 import type { EnergyDirection } from '../../lib/engine/selector';
-import type { TrackAnalysis } from '../../lib/analysis/types';
 import type { Band } from '../../lib/engine/eq';
 import type { Deck } from '../../lib/engine/deck';
 import type { PlayHistoryEntry } from '../../lib/library/db';
-import { Window, KeyBadge, Lcd, EnergyMeter } from '../chrome';
+import { Window, KeyBadge } from '../chrome';
 import { formatCamelot } from '../../lib/analysis/camelot';
 
 export function Mix() {
+  const { files, analyses, mixQueue: selection, updateSetQueue } = useAppStore();
+  const ready = files.filter(({ fileKey }) => analyses[fileKey]).map(({ fileKey }) => fileKey);
+  const queue = selection ? selection.filter((key) => ready.includes(key)) : ready;
+  const [cross, setCross] = useState(50);
+  const [bars, setBars] = useState(16);
+  const [energy, setEnergy] = useState<EnergyDirection>(0);
+  function changeCross(value: number) {
+    setCross(value);
+    const engine = useAppStore.getState().engine;
+    engine?.deckA.setVolume(Math.cos(value * Math.PI / 200));
+    engine?.deckB.setVolume(Math.sin(value * Math.PI / 200));
+  }
   return (
-    <div className="flex min-h-[calc(100vh-2rem)] flex-wrap items-start justify-center gap-6 p-8">
-      <div className="flex w-[640px] max-w-full flex-col shadow-2xl">
-        <QueueWindow />
-        <MixerDesk />
-      </div>
-      <div className="flex w-72 flex-col shadow-2xl">
-        <MachineParams />
-        <HistoryWindow />
-      </div>
-    </div>
+    <StudioTransport queue={queue} onQueue={updateSetQueue} onCross={changeCross} bars={bars} energy={energy}
+      render={(liveControls, setBuilder) => (
+        <>
+          <DeckWorkspace center={<MixerDesk cross={cross} onCross={changeCross} controls={liveControls} />} />
+          <MixWorkspace
+            builder={setBuilder}
+            settings={<MachineParams queue={queue} bars={bars} energy={energy} onChange={(newBars, newEnergy) => {
+              setBars(newBars);
+              setEnergy(newEnergy);
+            }} />}
+            queue={<LiveQueue queue={queue} />}
+            history={<TransitionHistory />} />
+        </>
+      )} />
   );
 }
 
 /** Two channel strips mirroring the audio graph live: the sliders move on
     their own as blend automation drives gain and EQ (same polling pattern
     as the debug UI's DeckPanel; only a grabbed slider is exempt). */
-function MixerDesk() {
+function MixerDesk({ cross, onCross, controls }: {
+  cross: number; onCross: (value: number) => void; controls: ReactNode;
+}) {
+  const engine = useAppStore((s) => s.engine);
+  const [muted, setMuted] = useState(() => engine?.monitor.gain.value === 0);
+  const [masterLevel, setMasterLevel] = useState(() => Math.round((engine?.master.gain.value ?? .9) * 100));
+  const automatic = useAppStore((s) => Boolean(s.autodjSnap && s.autodjSnap.state !== 'idle'));
   return (
-    <Window title="MIXER_DESK.BIN" variant="secondary" icon="instant_mix" docked>
+    <Window title="Mixer" variant="secondary" icon="instant_mix" className="controller-center">
       <div className="grid grid-cols-2 gap-2 p-3">
         <ChannelStrip deckId="A" />
         <ChannelStrip deckId="B" />
       </div>
+      <div className="grid grid-cols-2 gap-2 px-3" aria-label="Deck levels">
+        <VuMeter deck={engine?.deckA ?? null} compact />
+        <VuMeter deck={engine?.deckB ?? null} compact />
+      </div>
+      <div className="mixer-section">
+        <label className="mixer-control-label" htmlFor="main-crossfader">Crossfader</label>
+        <div className="flex items-center gap-2 text-xs">
+          <span>A</span><input id="main-crossfader" aria-label="Deck crossfader" className="w-full" type="range"
+            min="0" max="100" value={cross} disabled={automatic || !engine}
+            onChange={(event) => onCross(Number(event.target.value))} /><span>B</span>
+        </div>
+        <div className="mixer-segments" aria-label="Crossfader shortcuts">
+          {[[0, 'Deck A'], [50, 'Both'], [100, 'Deck B']].map(([value, label]) => (
+            <button type="button" key={value} disabled={automatic || !engine}
+              aria-pressed={cross === value} onClick={() => onCross(Number(value))}>{label}</button>
+          ))}
+        </div>
+      </div>
+      <div className="mixer-section">
+        <label className="mixer-control-label flex items-center justify-between" htmlFor="master-level">
+          <span>Master level</span><output>{masterLevel}%</output>
+        </label>
+        <input id="master-level" aria-label="Master level" className="w-full" type="range" min="0" max="100" value={masterLevel}
+          disabled={!engine} onChange={(event) => {
+            const value = Number(event.target.value);
+            setMasterLevel(value);
+            engine?.master.gain.setTargetAtTime(value / 100, engine.ctx.currentTime, .02);
+          }} />
+        <button type="button" className="studio-control text-left" disabled={!engine} aria-pressed={muted}
+          onClick={() => {
+            if (!engine) return;
+            engine.monitor.gain.setTargetAtTime(muted ? 1 : 0, engine.ctx.currentTime, .02);
+            setMuted(!muted);
+          }}>{muted ? 'Unmute speakers' : 'Mute speakers'}</button>
+      </div>
+      {controls}
+      <SamplePads />
     </Window>
   );
 }
@@ -151,170 +213,125 @@ function StripSlider({ label, min, max, step, value, display, onChange, onGrab, 
   );
 }
 
-function QueueWindow() {
-  const { engine, analyses, autodj, autodjSnap } = useAppStore();
-  const [position, setPosition] = useState(0);
-  const [countdown, setCountdown] = useState<number | null>(null);
+const workspaceTabs = [
+  ['builder', 'Set Builder'],
+  ['settings', 'Mix Settings'],
+  ['queue', 'Live Queue'],
+  ['history', 'Transition History'],
+] as const;
+type WorkspaceTab = typeof workspaceTabs[number][0];
 
-  const running = autodjSnap !== null && autodjSnap.state !== 'idle';
-  const current = autodjSnap?.currentKey ? (analyses[autodjSnap.currentKey] ?? null) : null;
-  const next = autodjSnap?.nextKey ? (analyses[autodjSnap.nextKey] ?? null) : null;
-  const rest = (autodjSnap?.candidates ?? []).filter((c) => c.analysis.fileKey !== autodjSnap?.nextKey);
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      const { engine, autodjSnap: snap } = useAppStore.getState();
-      if (!engine || !snap || snap.state === 'idle') return;
-      setPosition(engine.deck(snap.activeDeck).expectedTrackTime ?? 0);
-      setCountdown(snap.transitionAt !== null ? Math.max(0, snap.transitionAt - engine.ctx.currentTime) : null);
-    }, 250);
-    return () => clearInterval(id);
-  }, []);
-
+function MixWorkspace(panels: Record<WorkspaceTab, ReactNode>) {
+  const [active, setActive] = useState<WorkspaceTab>('builder');
+  const items = useRef<(HTMLButtonElement | null)[]>([]);
   return (
-    <Window
-      title="MIX.EXE"
-      variant="active"
-      icon="queue_music"
-      statusLeft={running ? 'SYSTEM STATUS: NOMINAL · ←/→ SCRUB 10S' : 'SYSTEM STATUS: IDLE'}
-      statusRight={
-        <div className="flex items-center gap-2">
-          <span className={`h-2 w-2 rounded-full ${running ? 'bg-magenta pulse-dot' : 'bg-onyx/20'}`}></span>
-          <span className="font-label text-[10px] tracking-widest uppercase">{running ? 'AUTO-DJ ON' : 'AUTO-DJ OFF'}</span>
-          {countdown !== null && (
-            <div className="lcd-display px-2 py-0.5">
-              <span className="lcd-live font-label text-[10px] font-bold uppercase" data-testid="sunset-next-mix">
-                NEXT MIX IN {countdown.toFixed(0)}S
-              </span>
-            </div>
-          )}
-        </div>
-      }
-    >
-      <div className="flex flex-col gap-3 p-3">
-        {!running && (
-          <div className="bg-white/30 p-4 text-center retro-bevel-in">
-            <span className="font-label text-[11px] tracking-widest uppercase opacity-60">
-              AUTO-DJ STANDING BY — PRESS START IN MACHINE_PARAMS.EXE
-            </span>
-          </div>
-        )}
-
-        {running && (
-          <>
-            {/* Now playing strip */}
-            <div className="flex items-center gap-3 bg-white/30 p-2 retro-bevel-in" data-testid="sunset-now-playing">
-              <div className="min-w-0 flex-1">
-                <span className="block font-label text-[10px] tracking-widest uppercase opacity-50">Now Playing · Deck {autodjSnap.activeDeck}</span>
-                <span className="font-headline text-base font-bold tracking-tight uppercase italic">{current?.tags.title ?? '—'}</span>
-                <span className="block font-label text-[10px] opacity-60">{current?.tags.artist ?? ''}</span>
-              </div>
-              <VuMeter deck={engine?.deck(autodjSnap.activeDeck) ?? null} />
-              <Lcd label="TIMER" value={fmt(position)} live />
-              {current?.camelot && <KeyBadge camelot={current.camelot} tint="magenta" />}
-            </div>
-
-            {/* Next pick */}
-            <div className="flex gap-3 bg-white/30 p-3 retro-bevel-in" data-testid="sunset-next-pick">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="block font-label text-[10px] font-bold tracking-widest text-magenta uppercase">
-                      {autodjSnap.state === 'scheduled' ? 'Locked In' : 'Next Pick'}
-                    </span>
-                    <span className={`font-headline text-lg font-bold tracking-tight uppercase italic ${autodjSnap.nextLoaded ? '' : 'opacity-50'}`}>
-                      {next?.tags.title ?? 'CHOOSING…'}
-                    </span>
-                    <span className="block font-label text-[10px] opacity-60">{next?.tags.artist ?? ''}</span>
-                  </div>
-                  {next?.camelot && <KeyBadge camelot={next.camelot} tint="lavender" />}
-                </div>
-                <div className="lcd-display my-2 px-2 py-1">
-                  <span className="font-label text-[10px] tracking-tighter uppercase">{reasoningFor(current, next)}</span>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    className="cursor-pointer border-0 bg-cream px-4 py-1.5 font-label text-[10px] font-bold tracking-widest text-magenta uppercase retro-bevel-out hover:bg-blush disabled:opacity-40"
-                    onClick={() => autodj?.skipNext()}
-                    disabled={autodjSnap.state !== 'playing' || !autodjSnap.nextKey}
-                    data-testid="sunset-skip-pick"
-                  >
-                    SKIP PICK
-                  </button>
-                  <button
-                    className="flex-1 cursor-pointer border-0 bg-magenta py-1.5 font-headline text-[11px] font-bold tracking-wider text-white italic retro-bevel-out hover:brightness-110 disabled:opacity-40"
-                    onClick={() => void autodj?.forceTransition()}
-                    disabled={autodjSnap.state !== 'playing' || !autodjSnap.nextKey}
-                    data-testid="sunset-mix-now"
-                  >
-                    MIX NOW
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Continuing queue */}
-            <div>
-              <span className="mb-1 block px-1 font-label text-[10px] tracking-[0.3em] uppercase opacity-50">Continuing Queue</span>
-              <div className="flex flex-col bg-white/30 p-1 retro-bevel-in">
-                {rest.length === 0 && (
-                  <span className="px-2 py-1.5 font-label text-[10px] tracking-widest uppercase opacity-40">
-                    NO FURTHER CANDIDATES — LIBRARY EXHAUSTED OR TOO SMALL
-                  </span>
-                )}
-                {rest.map((c, i) => (
-                  <div
-                    key={c.analysis.fileKey}
-                    className={`flex cursor-pointer items-center gap-3 px-2 py-1.5 ${i % 2 === 0 ? 'bg-cream/60' : 'bg-cream/30'} hover:bg-cream`}
-                    onClick={() => autodjSnap.state === 'playing' && autodj?.overrideNext(c.analysis.fileKey)}
-                    title="Make this the next pick"
-                    data-testid="sunset-queue-row"
-                  >
-                    <span className="w-5 font-label text-[10px] opacity-40">{String(i + 2).padStart(2, '0')}</span>
-                    <div className="min-w-0 flex-1 truncate">
-                      <span className="font-label text-[11px] font-bold">{c.analysis.tags.title}</span>
-                      <span className="font-label text-[10px] opacity-60"> - {c.analysis.tags.artist}</span>
-                    </div>
-                    <div className="lcd-display px-1.5 py-0">
-                      <span className="font-label text-[10px] font-bold">{c.analysis.bpm?.toFixed(1) ?? '—'}</span>
-                    </div>
-                    <KeyBadge camelot={c.analysis.camelot} tint={c.harmonic ? 'lavender' : 'peach'} />
-                    <EnergyMeter energy={c.analysis.energy} />
-                  </div>
-                ))}
-              </div>
-            </div>
-          </>
-        )}
+    <Window title="Mix Workspace" icon="tune" className="mix-workspace mb-5">
+      <div role="tablist" aria-label="Mix workspace" className="mix-tabs">
+        {workspaceTabs.map(([id, label], index) => (
+          <button ref={(node) => { items.current[index] = node; }} key={id} role="tab" type="button"
+            id={'mix-tab-' + id} aria-controls={'mix-panel-' + id}
+            aria-selected={active === id} tabIndex={active === id ? 0 : -1} onClick={() => setActive(id)}
+            onKeyDown={(event) => {
+              const length = workspaceTabs.length;
+              let next = index;
+              if (event.key === 'ArrowLeft') next = (index + length - 1) % length;
+              else if (event.key === 'ArrowRight') next = (index + 1) % length;
+              else if (event.key === 'Home') next = 0;
+              else if (event.key === 'End') next = length - 1;
+              else return;
+              event.preventDefault();
+              event.stopPropagation();
+              setActive(workspaceTabs[next][0]);
+              items.current[next]?.focus();
+            }}>{label}</button>
+        ))}
       </div>
+      {workspaceTabs.map(([id]) => (
+        <div key={id} role="tabpanel" id={'mix-panel-' + id} aria-labelledby={'mix-tab-' + id}
+          hidden={active !== id} className="mix-tab-panel">
+          {panels[id]}
+        </div>
+      ))}
     </Window>
   );
 }
 
-function MachineParams() {
-  const { analysisStatus, autodj, autodjSnap, ensureAutoDJ } = useAppStore();
-  const [bars, setBars] = useState(16);
-  const [energy, setEnergy] = useState<EnergyDirection>(0);
-  const [error, setError] = useState<string | null>(null);
+function LiveQueue({ queue }: { queue: string[] }) {
+  const { analyses, autodj, autodjSnap } = useAppStore();
+  const [time, setTime] = useState({ position: 0, until: null as number | null });
+  const active = autodjSnap && autodjSnap.state !== 'idle' ? autodjSnap : null;
+  const running = active !== null;
+  const current = active?.currentKey ? analyses[active.currentKey] : undefined;
+  const next = active?.nextKey ? analyses[active.nextKey] : undefined;
+  const head = active?.nextKey ?? active?.currentKey;
+  const index = head ? queue.indexOf(head) : -1;
+  const rest = [...queue.slice(index + 1), ...queue.slice(0, index + 1)]
+    .filter((key) => key !== active?.currentKey && key !== active?.nextKey);
 
-  const analyzedCount = Object.values(analysisStatus).filter((s) => s === 'done').length;
-  const running = autodjSnap !== null && autodjSnap.state !== 'idle';
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => {
+      const { engine, autodjSnap: snap } = useAppStore.getState();
+      if (!engine || !snap || snap.state === 'idle') return;
+      setTime({
+        position: Math.max(0, engine.deck(snap.activeDeck).expectedTrackTime ?? 0),
+        until: snap.transitionAt !== null ? Math.max(0, snap.transitionAt - engine.ctx.currentTime) : null,
+      });
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [running]);
 
-  async function start() {
-    setError(null);
-    try {
-      const dj = await ensureAutoDJ();
-      dj.transitionBars = bars;
-      dj.energyDirection = energy;
-      await dj.start();
-    } catch (e) {
-      setError(String(e).toUpperCase().slice(0, 70));
-    }
-  }
+  return (
+    <div className="grid gap-3">
+      {active ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <div className="mix-queue-card" data-testid="sunset-now-playing">
+            <span className="text-xs text-slate-300">Now playing · Deck {active.activeDeck}</span>
+            <strong className="truncate">{current?.tags.title ?? '—'}</strong>
+            <span className="text-xs text-cyan-300">{fmt(time.position)}</span>
+          </div>
+          <div className="mix-queue-card" data-testid="sunset-next-pick">
+            <span className="text-xs text-slate-300">{active.state === 'scheduled' ? 'Transition scheduled' : 'Up next'}</span>
+            <strong className="truncate">{next?.tags.title ?? 'Choosing a track…'}</strong>
+            {time.until !== null && active.transitionAt !== null && <span className="text-xs text-cyan-300" data-testid="sunset-next-mix">
+              Mix in {time.until.toFixed(0)}s
+            </span>}
+          </div>
+        </div>
+      ) : <p className="text-sm text-slate-300">Start Auto-Mix from the mixer to play this set.</p>}
+      {rest.length > 0 && (
+        <ul className="grid gap-1">
+          {rest.map((key) => {
+            const track = analyses[key];
+            if (!track) return null;
+            return (
+              <li key={key} className="mix-queue-row" data-testid="sunset-queue-row">
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{track.tags.title}</p>
+                  <p className="truncate text-xs text-slate-300">{track.tags.artist}</p>
+                </div>
+                <span className="whitespace-nowrap text-xs">{track.bpm?.toFixed(0) ?? '—'} BPM</span>
+                <KeyBadge camelot={track.camelot} tint="lavender" />
+                {active?.state === 'playing' && (
+                  <button type="button" className="studio-control" aria-label={'Play ' + track.tags.title + ' next'}
+                    onClick={() => autodj?.overrideNext(key)}>Play next</button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {!queue.length && <p className="text-sm text-slate-300">Choose tracks in Set Builder.</p>}
+    </div>
+  );
+}
 
+function MachineParams({ queue, bars, energy, onChange }: {
+  queue: string[]; bars: number; energy: EnergyDirection; onChange: (bars: number, energy: EnergyDirection) => void;
+}) {
+  const { autodj } = useAppStore();
   function applySettings(newBars: number, newEnergy: EnergyDirection) {
-    setBars(newBars);
-    setEnergy(newEnergy);
+    onChange(newBars, newEnergy);
     if (autodj) {
       autodj.transitionBars = newBars;
       autodj.energyDirection = newEnergy;
@@ -328,100 +345,64 @@ function MachineParams() {
   ];
 
   return (
-    <Window title="MACHINE_PARAMS.EXE" variant="secondary" icon="tune" statusLeft={running ? 'engine_running' : 'engine_ready'}>
-      <div className="flex flex-col gap-4 p-3">
-        {!running ? (
-          <button
-            className="cursor-pointer border-0 bg-magenta py-2 font-headline text-[11px] font-bold tracking-wider text-white italic retro-bevel-out hover:brightness-110 disabled:opacity-40"
-            onClick={() => void start()}
-            disabled={analyzedCount < 2}
-            data-testid="sunset-autodj-start"
-          >
-            ▶ START AUTO-MIX
-          </button>
-        ) : (
-          <button
-            className="cursor-pointer border-0 bg-cream py-2 font-label text-[10px] font-bold tracking-widest text-onyx uppercase retro-bevel-out hover:bg-blush"
-            onClick={() => autodj?.stop()}
-            data-testid="sunset-autodj-stop"
-          >
-            ■ STOP
-          </button>
-        )}
-        {analyzedCount < 2 && !running && (
-          <span className="font-label text-[9px] tracking-widest uppercase opacity-40">NEEDS 2+ ANALYZED TRACKS</span>
-        )}
-        {error && (
-          <div className="lcd-display px-2 py-1">
-            <span className="font-label text-[10px] uppercase">{error}</span>
-          </div>
-        )}
-        <div>
-          <span className="mb-1.5 block font-label text-[10px] tracking-widest uppercase opacity-50">Energy Direction</span>
-          <div className="grid grid-cols-3 gap-1">
-            {ENERGY.map((e) => (
-              <button
-                key={e.label}
-                onClick={() => applySettings(bars, e.value)}
-                className={`cursor-pointer border-0 py-2 font-label text-[10px] font-bold ${
-                  energy === e.value ? 'bg-peach text-onyx retro-bevel-in' : 'bg-cream text-onyx/60 retro-bevel-out hover:bg-blush'
-                }`}
-                data-testid={`sunset-energy-${e.label.toLowerCase()}`}
-              >
-                {e.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div>
-          <span className="mb-1.5 block font-label text-[10px] tracking-widest uppercase opacity-50">Blend Max</span>
-          <div className="grid grid-cols-3 gap-1">
-            {([8, 16, 32] as const).map((b) => (
-              <button
-                key={b}
-                onClick={() => applySettings(b, energy)}
-                className={`cursor-pointer border-0 py-2 font-label text-[10px] font-bold ${
-                  bars === b ? 'bg-peach text-onyx retro-bevel-in' : 'bg-cream text-onyx/60 retro-bevel-out hover:bg-blush'
-                }`}
-                data-testid={`sunset-blend-${b}`}
-              >
-                {b}
-              </button>
-            ))}
-          </div>
-          <span className="mt-1 block text-center font-label text-[9px] tracking-widest uppercase opacity-40">
-            BARS · SHAKY GRIDS BLEND SHORTER
-          </span>
-        </div>
-        <div className="lcd-display p-2">
-          <span className="block font-label text-[10px] leading-relaxed tracking-tighter uppercase">
-            {running
-              ? `SELECTOR: ${autodjSnap.candidates.length} CANDIDATES RANKED / BEATMATCH GATE 0.30`
-              : `${analyzedCount} TRACKS ANALYZED / AWAITING START`}
-          </span>
+    <div className="grid gap-4">
+      <SetExport bars={bars} energy={energy} orderedKeys={queue} />
+      <div>
+        <span className="mb-1.5 block font-label text-[10px] tracking-widest uppercase opacity-50">Energy Direction</span>
+        <div className="grid grid-cols-3 gap-1">
+          {ENERGY.map((e) => (
+            <button
+              key={e.label}
+              onClick={() => applySettings(bars, e.value)}
+              className={`cursor-pointer border-0 py-2 font-label text-[10px] font-bold ${
+                energy === e.value ? 'bg-peach text-onyx retro-bevel-in' : 'bg-cream text-onyx/60 retro-bevel-out hover:bg-blush'
+              }`}
+              data-testid={`sunset-energy-${e.label.toLowerCase()}`}
+            >
+              {e.label}
+            </button>
+          ))}
         </div>
       </div>
-    </Window>
+      <div>
+        <span className="mb-1.5 block font-label text-[10px] tracking-widest uppercase opacity-50">Blend Max</span>
+        <div className="grid grid-cols-3 gap-1">
+          {([8, 16, 32] as const).map((b) => (
+            <button
+              key={b}
+              onClick={() => applySettings(b, energy)}
+              className={`cursor-pointer border-0 py-2 font-label text-[10px] font-bold ${
+                bars === b ? 'bg-peach text-onyx retro-bevel-in' : 'bg-cream text-onyx/60 retro-bevel-out hover:bg-blush'
+              }`}
+              data-testid={`sunset-blend-${b}`}
+            >
+              {b}
+            </button>
+          ))}
+        </div>
+        <span className="mt-1 block text-center font-label text-[9px] tracking-widest uppercase opacity-40">
+          BARS · SHAKY GRIDS BLEND SHORTER
+        </span>
+      </div>
+    </div>
   );
 }
 
-function HistoryWindow() {
+function TransitionHistory() {
   const { history, loadHistory, toggleStar, setNote } = useAppStore();
   useEffect(() => {
     void loadHistory();
   }, [loadHistory]);
 
   return (
-    <Window title="HISTORY.EXE" variant="inactive" icon="history" docked statusLeft={`${history.length} TRANSITIONS LOGGED`}>
-      <div className="flex max-h-72 flex-col overflow-y-auto bg-white/30 p-1 retro-bevel-in">
-        {history.length === 0 && (
-          <span className="px-2 py-1.5 font-label text-[10px] tracking-widest uppercase opacity-40">NO MIXES RECORDED YET</span>
-        )}
-        {history.slice(0, 30).map((h, i) => (
-          <HistoryRow key={h.id} entry={h} odd={i % 2 === 1} onStar={toggleStar} onNote={setNote} />
-        ))}
-      </div>
-    </Window>
+    <div className="flex max-h-72 flex-col overflow-y-auto bg-white/30 p-1 retro-bevel-in">
+      {history.length === 0 && (
+        <span className="px-2 py-1.5 font-label text-[10px] tracking-widest uppercase opacity-40">No transitions yet.</span>
+      )}
+      {history.slice(0, 30).map((h, i) => (
+        <HistoryRow key={h.id} entry={h} odd={i % 2 === 1} onStar={toggleStar} onNote={setNote} />
+      ))}
+    </div>
   );
 }
 
@@ -515,7 +496,7 @@ function tapDeck(deck: Deck): { l: AnalyserNode; r: AnalyserNode } {
 const VU_SEGS = 16;
 const VU_FLOOR_DB = -42;
 
-function VuMeter({ deck }: { deck: Deck | null }) {
+function VuMeter({ deck, compact = false }: { deck: Deck | null; compact?: boolean }) {
   const [levels, setLevels] = useState<[number, number]>([0, 0]);
 
   useEffect(() => {
@@ -542,7 +523,7 @@ function VuMeter({ deck }: { deck: Deck | null }) {
   }, [deck]);
 
   return (
-    <div className="hidden h-8 w-40 flex-col justify-center gap-0.5 bg-onyx px-1.5 retro-bevel-in sm:flex" data-testid="sunset-vu">
+    <div className={`h-8 flex-col justify-center gap-0.5 bg-slate-950 px-1.5 retro-bevel-in ${compact ? "flex w-full" : "hidden w-40 sm:flex"}`} data-testid="sunset-vu">
       {levels.map((lvl, ch) => (
         <div key={ch} className="flex items-center gap-1">
           <span className="w-2 font-label text-[8px] text-cream/60">{ch === 0 ? 'L' : 'R'}</span>
@@ -557,20 +538,6 @@ function VuMeter({ deck }: { deck: Deck | null }) {
       ))}
     </div>
   );
-}
-
-function reasoningFor(current: TrackAnalysis | null, next: TrackAnalysis | null): string {
-  if (!current || !next) return 'RANKING CANDIDATES…';
-  const parts: string[] = [];
-  if (current.camelot && next.camelot) {
-    const sameNum = current.camelot.num === next.camelot.num;
-    parts.push(sameNum && current.camelot.letter === next.camelot.letter ? 'KEY MATCH' : 'HARMONIC');
-  }
-  const dE = next.energy - current.energy;
-  parts.push(`ENERGY ${Math.abs(dE) < 0.05 ? 'HOLD' : dE > 0 ? 'UP' : 'DOWN'}`);
-  if (current.bpm && next.bpm) parts.push(`BPM ${current.bpm.toFixed(0)} -> ${next.bpm.toFixed(0)}`);
-  if (next.gridConfidence < 0.3) parts.push('CROSSFADE (LOW GRID)');
-  return parts.join(' / ');
 }
 
 function blendLabel(entry: PlayHistoryEntry): string {

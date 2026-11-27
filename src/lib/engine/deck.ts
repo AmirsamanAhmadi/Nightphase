@@ -1,6 +1,7 @@
+import { DeckEffects } from './deck-effects';
 import SignalsmithStretch, { type SignalsmithStretchNode } from 'signalsmith-stretch';
 import { ThreeBandEQ } from './eq';
-import { Timeline } from './timeline';
+import { Timeline, type TimelinePoint } from './timeline';
 
 export interface LoadedTrackMeta {
   fileKey: string;
@@ -24,9 +25,12 @@ export interface PlayOptions {
 export class Deck {
   readonly eq: ThreeBandEQ;
   readonly gain: GainNode;
+  readonly effects: DeckEffects;
+  semitones = 0;
   readonly timeline = new Timeline();
   loaded: LoadedTrackMeta | null = null;
   durationSec = 0;
+  loop: { start: number; end: number } | null = null;
   /** Worklet processing latency (seconds), measured once at creation. */
   latencySec = 0.12;
 
@@ -38,7 +42,8 @@ export class Deck {
     this.eq = new ThreeBandEQ(ctx);
     this.gain = new GainNode(ctx, { gain: 1 });
     stretch.connect(this.eq.input);
-    this.eq.output.connect(this.gain);
+    this.effects = new DeckEffects(ctx, this.gain);
+    this.eq.output.connect(this.effects.input);
     stretch.setUpdateInterval(0.05);
   }
 
@@ -63,6 +68,8 @@ export class Deck {
     if (channels.length === 1) channels.push(channels[0].slice());
     await this.stretch.addBuffers(channels);
     this.durationSec = buffer.duration;
+    this.loop = null;
+    if (this.loaded?.fileKey !== meta.fileKey) this.semitones = 0;
     this.loaded = meta;
     this.timeline.clear();
     this.pending = [];
@@ -76,6 +83,7 @@ export class Deck {
   /** Sample-accurately schedule playback of trackTime at ctxTime. */
   playAt({ ctxTime, trackTime, rate = 1 }: PlayOptions): void {
     const output = ctxTime ?? this.ctx.currentTime + this.scheduleAhead;
+    this.loop = null;
     this.scheduleChange({ output, input: trackTime, rate, active: true });
   }
 
@@ -85,7 +93,7 @@ export class Deck {
     const input = this.timeline.trackTimeAt(output);
     if (input === null) return;
     const active = this.timeline.activeAt(output);
-    this.scheduleChange({ output, input, rate, active });
+    this.scheduleChange({ output, input, rate, active, loopStart: this.loop?.start, loopEnd: this.loop?.end });
   }
 
   pause(): void {
@@ -96,6 +104,7 @@ export class Deck {
   pauseAt(ctxTime: number): void {
     const input = this.timeline.trackTimeAt(ctxTime) ?? this.stretch.inputTime;
     const rate = this.timeline.rateAt(ctxTime) || 1;
+    this.loop = null;
     this.scheduleChange({ output: ctxTime, input, rate, active: false });
   }
 
@@ -109,10 +118,10 @@ export class Deck {
    * the 3s rate-glide steps.
    */
   private static readonly LOOKAHEAD_SEC = 2;
-  private pending: { output: number; input: number; rate: number; active: boolean }[] = [];
+  private pending: TimelinePoint[] = [];
   private dispatchTimer: ReturnType<typeof setInterval> | null = null;
 
-  private scheduleChange(p: { output: number; input: number; rate: number; active: boolean }): void {
+  private scheduleChange(p: TimelinePoint): void {
     this.timeline.add(p);
     this.pending = this.pending.filter((q) => q.output < p.output);
     this.pending.push(p);
@@ -125,8 +134,8 @@ export class Deck {
   private dispatch(): void {
     const now = this.ctx.currentTime;
     while (this.pending.length > 0 && this.pending[0].output - now < Deck.LOOKAHEAD_SEC) {
-      const { output, input, rate, active } = this.pending.shift()!;
-      this.stretch.schedule({ output, input, rate, active });
+      const { output, input, rate, active, loopStart = 0, loopEnd = 0 } = this.pending.shift()!;
+      this.stretch.schedule({ output, input, rate, active, loopStart, loopEnd, semitones: this.semitones });
     }
     if (this.pending.length === 0 && this.dispatchTimer !== null) {
       clearInterval(this.dispatchTimer);
@@ -148,12 +157,41 @@ export class Deck {
     return this.stretch.inputTime;
   }
 
+  setPitch(semitones: number): void {
+    this.semitones = Math.max(-12, Math.min(12, Math.round(semitones)));
+    const output = this.ctx.currentTime + this.scheduleAhead;
+    const rate = this.timeline.rateAt(output);
+    if (rate) this.setRate(rate, output);
+  }
+
   setVolume(v: number): void {
     try {
       this.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
     } catch {
       // param is locked by an active setValueCurveAtTime (mid-transition) — ignore
     }
+  }
+
+  seek(position: number, play = this.isPlaying): void {
+    if (!this.loaded) return;
+    const output = this.ctx.currentTime + this.scheduleAhead;
+    const rate = this.timeline.rateAt(output) || 1;
+    const input = Math.max(0, Math.min(position, this.durationSec - 0.02));
+    this.loop = null;
+    this.scheduleChange({ output, input, rate, active: play });
+  }
+  startLoop(start: number, end: number, position = start, tempo?: number): void {
+    if (!this.loaded || start < 0 || end > this.durationSec || end <= start) return;
+    const output = this.ctx.currentTime + this.scheduleAhead;
+    const rate = tempo ?? (this.timeline.rateAt(output) || 1);
+    this.loop = { start, end };
+    this.scheduleChange({ output, input: position >= start && position < end ? position : start, rate, active: true, loopStart: start, loopEnd: end });
+  }
+
+  stopLoop(): void {
+    if (!this.loop) return;
+    const output = this.ctx.currentTime + this.scheduleAhead;
+    this.seek(this.timeline.trackTimeAt(output) ?? this.loop.start);
   }
 
   /** Jump forward/back while playing, keeping the current rate. */
